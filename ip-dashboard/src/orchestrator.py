@@ -1,28 +1,27 @@
 """
 Orchestrator — drives a full run: registry → fetch → validate → transform → composite → report.
 Per-series isolation: one series failing never aborts the run or contaminates others.
-Structured run manifest written to runs/.
+Sources: FRED (official US data), Yahoo Finance (market prices), OECD (European surveys),
+Web (direct publisher CSVs/HTML). No Bloomberg or LSEG dependencies.
 """
 
 from __future__ import annotations
 import json
 import logging
-import os
-import sys
-import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
 from src.fetchers.fred import FREDFetcher
-from src.fetchers.bloomberg import BloombergFetcher
+from src.fetchers.yahoo import YahooFinanceFetcher
+from src.fetchers.oecd import OECDFetcher
 from src.fetchers.web import WebFetcher
 from src.fetchers.base import FetchError
 from src.raw_store.store import save_raw, save_derived, save_vintage, load_raw
-from src.transforms.transforms import apply_pipeline, zscore_10y, momentum_3m
+from src.transforms.transforms import apply_pipeline, momentum_3m
 from src.validation.validator import SeriesValidator, ValidationConfig
-from src.composite.composite import build_composite, compute_lead_correlation
+from src.composite.composite import build_composite
 from src.report.report import render_report
 from src.schema import SeriesStatus, ValidatedPoint
 
@@ -46,8 +45,8 @@ def run(
 ) -> Path:
     """
     Execute a full pipeline run.
-    series_filter: optional list of series IDs to restrict the run.
-    use_cache: if True, use today's cached raw records if present.
+    series_filter: optional list of series IDs to restrict the run (useful for smoke tests).
+    use_cache: if True, reuse today's cached raw records rather than re-fetching.
     Returns path to the rendered markdown report.
     """
     run_ts = datetime.now(timezone.utc).isoformat()
@@ -66,28 +65,26 @@ def run(
 
     logger.info("Starting run %s | %d series", run_id, len(registry))
 
-    # Initialise fetchers (fail-safe — missing credentials → fetcher marked unavailable)
     fetchers = _init_fetchers(fred_api_key)
 
-    # ── Per-series fetch + validate + transform ───────────────────────────
     series_data: dict[str, dict] = {}
     validated_points: dict[str, list[ValidatedPoint]] = {}
     run_manifest: dict[str, dict] = {}
 
+    # ── Fetched series (per-series isolated) ─────────────────────────────
     for reg in registry:
         sid = reg["id"]
         if reg.get("type") == "computed":
-            # Computed series handled after inputs are ready
             continue
 
         manifest_entry: dict = {"series_id": sid, "status": "PENDING", "errors": []}
         try:
-            _process_series(
-                reg, fetchers, series_data, validated_points, use_cache, run_ts
+            _process_series(reg, fetchers, series_data, validated_points, use_cache, run_ts)
+            manifest_entry["status"] = (
+                series_data.get(sid, {}).get("status", SeriesStatus.UNAVAILABLE).value
             )
-            manifest_entry["status"] = series_data.get(sid, {}).get("status", SeriesStatus.UNAVAILABLE).value
         except Exception as exc:
-            logger.error("Series '%s' failed: %s", sid, exc, exc_info=True)
+            logger.error("Series '%s' failed: %s", sid, exc, exc_info=False)
             manifest_entry["status"] = "UNAVAILABLE"
             manifest_entry["errors"].append(str(exc))
             series_data[sid] = {"status": SeriesStatus.UNAVAILABLE, "error": str(exc)}
@@ -101,7 +98,7 @@ def run(
             continue
         sid = reg["id"]
         try:
-            _process_computed_series(reg, series_data, validated_points, run_ts)
+            _process_computed_series(reg, series_data, validated_points)
             run_manifest[sid] = {
                 "series_id": sid,
                 "status": series_data.get(sid, {}).get("status", SeriesStatus.UNAVAILABLE).value,
@@ -110,10 +107,14 @@ def run(
             logger.error("Computed series '%s' failed: %s", sid, exc)
             series_data[sid] = {"status": SeriesStatus.UNAVAILABLE, "error": str(exc)}
             validated_points[sid] = []
-            run_manifest[sid] = {"series_id": sid, "status": "UNAVAILABLE", "errors": [str(exc)]}
+            run_manifest[sid] = {
+                "series_id": sid,
+                "status": "UNAVAILABLE",
+                "errors": [str(exc)],
+            }
 
-    # ── Trade policy overlay ──────────────────────────────────────────────
-    tpu_zscore = _extract_latest_zscore(series_data, "trade_policy_uncertainty")
+    # ── Trade-policy overlay ──────────────────────────────────────────────
+    tpu_zscore = _latest_zscore(series_data, "trade_policy_uncertainty")
 
     # ── Composite ─────────────────────────────────────────────────────────
     composite = build_composite(
@@ -159,10 +160,11 @@ def run(
     return report_path
 
 
-# ── Internal helpers ─────────────────────────────────────────────────────────
+# ── Fetcher initialisation ────────────────────────────────────────────────────
 
 def _init_fetchers(fred_api_key: str | None) -> dict:
-    fetchers = {}
+    fetchers: dict = {}
+
     try:
         fetchers["fred"] = FREDFetcher(api_key=fred_api_key)
         logger.info("FRED fetcher initialised")
@@ -170,14 +172,24 @@ def _init_fetchers(fred_api_key: str | None) -> dict:
         logger.warning("FRED unavailable: %s", e)
 
     try:
-        fetchers["bloomberg"] = BloombergFetcher()
-        logger.info("Bloomberg fetcher initialised")
+        fetchers["yahoo"] = YahooFinanceFetcher()
+        logger.info("Yahoo Finance fetcher initialised")
+    except FetchError as e:
+        logger.warning("Yahoo Finance unavailable: %s", e)
+
+    try:
+        fetchers["oecd"] = OECDFetcher()
+        logger.info("OECD fetcher initialised")
     except Exception as e:
-        logger.warning("Bloomberg unavailable: %s", e)
+        logger.warning("OECD fetcher failed to init: %s", e)
 
     fetchers["web"] = WebFetcher()
+    logger.info("Web fetcher initialised")
+
     return fetchers
 
+
+# ── Per-series processing ─────────────────────────────────────────────────────
 
 def _process_series(
     reg: dict,
@@ -199,7 +211,7 @@ def _process_series(
             logger.warning("[%s] No fetcher for provider '%s'", sid, provider)
             continue
 
-        # Check cache first
+        # Check today's cache before fetching
         cached = load_raw(sid, provider) if use_cache else None
         if cached:
             logger.info("[%s] Using cached raw from %s", sid, provider)
@@ -217,28 +229,28 @@ def _process_series(
         if record is None:
             continue
 
-        if i == 0:
+        if primary_record is None:
             primary_record = record
-        elif i == 1:
+        elif secondary_record is None:
             secondary_record = record
 
     if primary_record is None:
         raise FetchError(f"All sources failed for series '{sid}'")
 
-    # Parse observations from FRED or generic payload
-    provider = sources[0].get("provider") if sources else None
-    fetcher = fetchers.get(provider)
-
-    if hasattr(fetcher, "parse_observations"):
-        obs = fetcher.parse_observations(primary_record)
-    else:
-        obs = primary_record.raw_payload.get("observations", [])
+    # Parse observations — all fetchers expose parse_observations()
+    primary_provider = sources[0].get("provider") if sources else None
+    primary_fetcher = fetchers.get(primary_provider)
+    obs = (
+        primary_fetcher.parse_observations(primary_record)
+        if primary_fetcher and hasattr(primary_fetcher, "parse_observations")
+        else primary_record.raw_payload.get("observations", [])
+    )
 
     secondary_obs = None
-    if secondary_record:
-        sec_provider = sources[1].get("provider") if len(sources) > 1 else None
+    if secondary_record and len(sources) > 1:
+        sec_provider = sources[1].get("provider")
         sec_fetcher = fetchers.get(sec_provider)
-        if hasattr(sec_fetcher, "parse_observations"):
+        if sec_fetcher and hasattr(sec_fetcher, "parse_observations"):
             secondary_obs = sec_fetcher.parse_observations(secondary_record)
 
     # Validate
@@ -256,7 +268,7 @@ def _process_series(
         secondary_record.provenance if secondary_record else None,
     )
 
-    # Staleness check on most recent period
+    # Staleness check
     if result.points:
         stale_status, stale_reason = validator.check_staleness(
             result.points[-1].reference_period
@@ -270,18 +282,28 @@ def _process_series(
 
     validated_points[sid] = result.points
 
-    # Save vintage for the most recent point
+    # Vintage — append first-release value for the latest period
     if result.points:
         latest = result.points[-1]
-        save_vintage(sid, latest.reference_period, latest.value, latest.provenance.__dict__ if hasattr(latest.provenance, '__dict__') else {})
+        prov_dict = {
+            "source": latest.provenance.source,
+            "source_id": latest.provenance.source_id,
+            "units": latest.provenance.units,
+        }
+        save_vintage(sid, latest.reference_period, latest.value, prov_dict)
 
-    # Apply transforms
-    clean_obs = [(p.reference_period, p.value) for p in result.points if p.status != SeriesStatus.UNAVAILABLE]
+    # Transform — run z-score pipeline; momentum applied separately so both are stored
+    clean_obs = [
+        (p.reference_period, p.value)
+        for p in result.points
+        if p.status != SeriesStatus.UNAVAILABLE
+    ]
     transforms = reg.get("transform", [])
-
-    # Separate z-score and momentum transforms to store both
-    zscore_pipeline = [t for t in transforms if t in ("zscore_10y", "zscore_5y", "invert", "yoy_pct", "mom_pct", "monthly_mean")]
-    zscore_obs = apply_pipeline(clean_obs, zscore_pipeline)
+    zscore_steps = [
+        t for t in transforms
+        if t in ("zscore_10y", "zscore_5y", "invert", "yoy_pct", "mom_pct", "monthly_mean")
+    ]
+    zscore_obs = apply_pipeline(clean_obs, zscore_steps)
     momentum_obs = momentum_3m(zscore_obs) if zscore_obs else []
 
     derived = {
@@ -295,7 +317,7 @@ def _process_series(
     save_derived(sid, {k: v if not callable(v) else str(v) for k, v in derived.items()})
 
     logger.info(
-        "[%s] %s | %d pts | latest z=%.2f mom=%.2f",
+        "[%s] %s | %d pts | z=%.2f mom=%.2f",
         sid,
         result.status.value,
         len(result.points),
@@ -308,39 +330,38 @@ def _process_computed_series(
     reg: dict,
     series_data: dict,
     validated_points: dict,
-    run_ts: str,
 ) -> None:
     sid = reg["id"]
     inputs = reg.get("inputs", [])
 
-    # Check all inputs are available
-    input_obs: dict[str, list] = {}
     for inp in inputs:
         if series_data.get(inp, {}).get("status") == SeriesStatus.UNAVAILABLE:
             raise FetchError(
                 f"Computed series '{sid}' UNAVAILABLE: input '{inp}' is UNAVAILABLE"
             )
-        input_obs[inp] = series_data.get(inp, {}).get("zscore_observations", [])
 
     from src.transforms.transforms import compute_spread, compute_ratio
 
     if sid == "ism_neworders_minus_inventories":
-        raw_a = _raw_obs_for(series_data, "ism_new_orders", validated_points)
-        raw_b = _raw_obs_for(series_data, "ism_inventories", validated_points)
+        raw_a = _raw_obs(series_data, "ism_new_orders", validated_points)
+        raw_b = _raw_obs(series_data, "ism_inventories", validated_points)
         computed = compute_spread(raw_a, raw_b)
     elif sid == "copper_gold_ratio":
-        raw_num = _raw_obs_for(series_data, "copper_price", validated_points)
-        raw_den = _raw_obs_for(series_data, "gold_price", validated_points)
+        raw_num = _raw_obs(series_data, "copper_price", validated_points)
+        raw_den = _raw_obs(series_data, "gold_price", validated_points)
         computed = compute_ratio(raw_num, raw_den)
     else:
-        raise FetchError(f"No compute logic defined for '{sid}'")
+        raise FetchError(f"No compute logic defined for computed series '{sid}'")
 
     if not computed:
-        raise FetchError(f"Computed series '{sid}' produced no observations")
+        raise FetchError(f"Computed series '{sid}' produced no observations after aligning inputs")
 
     transforms = reg.get("transform", [])
-    zscore_pipeline = [t for t in transforms if t in ("zscore_10y", "zscore_5y", "invert", "yoy_pct", "mom_pct")]
-    zscore_obs = apply_pipeline(computed, zscore_pipeline)
+    zscore_steps = [
+        t for t in transforms
+        if t in ("zscore_10y", "zscore_5y", "invert", "yoy_pct", "mom_pct", "monthly_mean")
+    ]
+    zscore_obs = apply_pipeline(computed, zscore_steps)
     momentum_obs = momentum_3m(zscore_obs) if zscore_obs else []
 
     series_data[sid] = {
@@ -350,35 +371,41 @@ def _process_computed_series(
         "momentum_observations": momentum_obs,
         "latest_period": computed[-1][0] if computed else None,
     }
-    validated_points[sid] = []  # computed series have no individual ValidatedPoints
+    validated_points[sid] = []
 
 
-def _raw_obs_for(series_data: dict, sid: str, validated_points: dict) -> list:
+def _raw_obs(series_data: dict, sid: str, validated_points: dict) -> list:
     pts = validated_points.get(sid, [])
     if pts:
         return [(p.reference_period, p.value) for p in pts]
     return series_data.get(sid, {}).get("zscore_observations", [])
 
 
-def _extract_latest_zscore(series_data: dict, sid: str) -> float | None:
+def _latest_zscore(series_data: dict, sid: str) -> float | None:
     obs = series_data.get(sid, {}).get("zscore_observations", [])
     return obs[-1][1] if obs else None
 
 
 if __name__ == "__main__":
-    # Quick smoke-test: run on a handful of FRED-available series
-    quick_series = [
+    # Smoke test on the series that have confirmed free-API sources.
+    # Set FRED_API_KEY env var for FRED series.
+    smoke_series = [
         "us_industrial_production",
         "ism_new_orders",
         "ism_inventories",
+        "ism_neworders_minus_inventories",
         "mfg_temp_staffing",
         "mfg_avg_weekly_hours",
         "light_vehicle_saar",
         "us_housing_starts",
         "empire_future_activity",
+        "zew_expectations",
+        "ifo_expectations",
         "copper_price",
         "gold_price",
-        "ism_neworders_minus_inventories",
         "copper_gold_ratio",
+        "sox_index",
+        "hy_industrial_spreads",
+        "baltic_dry_index",
     ]
-    run(series_filter=quick_series)
+    run(series_filter=smoke_series)

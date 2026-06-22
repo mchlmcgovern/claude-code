@@ -1,6 +1,7 @@
-# Series Registry — single source of truth for every IP leading indicator
-# Tickers marked TODO_VERIFY must be confirmed before live use.
-# Each entry drives fetching, validation, transforms, compositing, and reporting.
+# Series Registry — single source of truth for every IP leading indicator.
+# Sources: fred | yahoo | oecd | web  (Bloomberg/LSEG removed; free APIs only).
+# TODO_VERIFY_FRED: FRED series ID likely exists but must be confirmed with a live API call.
+# Stubs: series with no free machine-readable source; fail loudly, never silently.
 
 series:
 
@@ -13,8 +14,6 @@ series:
     sources:
       - provider: fred
         id: NAPMNO
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # MFGNO Index
     cadence: monthly
     units: index
     expected_range: [25, 75]
@@ -32,8 +31,6 @@ series:
     sources:
       - provider: fred
         id: NAPMII
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # MFGINV Index
     cadence: monthly
     units: index
     expected_range: [25, 75]
@@ -66,9 +63,7 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # ISM does not publish to FRED; check NAPMCI or similar
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # MFGCIN Index
+        id: TODO_VERIFY_FRED  # Likely NAPMCI — confirm with live FRED API
     cadence: monthly
     units: index
     expected_range: [25, 75]
@@ -85,9 +80,7 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # NAPMBOC or similar
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # MFGBAC Index
+        id: TODO_VERIFY_FRED  # Likely NAPMBOC — confirm with live FRED API
     cadence: monthly
     units: index
     expected_range: [25, 75]
@@ -104,9 +97,7 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # NAPMEX or similar
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # MFGEX Index
+        id: TODO_VERIFY_FRED  # Likely NAPMEX — confirm with live FRED API
     cadence: monthly
     units: index
     expected_range: [25, 75]
@@ -122,11 +113,13 @@ series:
     tier: 1
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # CABUSM Index or similar
       - provider: web
-        url: "https://www.americanchemistry.com/chemistry-in-america/data-industry-statistics/chemical-activity-barometer"
-        notes: "Monthly press release; parse latest CAB value"
+        url: "https://www.americanchemistry.com/content/download/cab-data"
+        units: index
+        notes: >
+          ACC publishes a monthly Excel/CSV. URL may need updating when ACC
+          restructures the site. If CSV fetch fails, download manually from
+          americanchemistry.com and re-host. Parser in WebFetcher._parse_cab.
     cadence: monthly
     units: index
     expected_range: [70, 160]
@@ -142,12 +135,7 @@ series:
     tier: 1
     type: computed
     inputs: [china_tsf_new, china_nominal_gdp]
-    sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # CN TSF or CNGDPYOY Index
-      - provider: web
-        url: "http://www.pbc.gov.cn/en/3688229/3688335/index.html"
-        notes: "PBoC TSF monthly release"
+    sources: []
     cadence: monthly
     units: percent_gdp
     expected_range: [-10, 10]
@@ -155,6 +143,9 @@ series:
     lead_prior_months: 9
     signal_quality: medium
     failure_mode: "transmission weakened post-2015; property workout effect"
+    notes: >
+      Inputs china_tsf_new and china_nominal_gdp require their own registry entries
+      sourced from PBoC monthly TSF press releases and NBS GDP data. Not yet implemented.
     subsectors: [all]
     weight: 0.7
 
@@ -163,11 +154,13 @@ series:
     tier: 1
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # KOEXT20D Index or similar
       - provider: web
         url: "https://www.customs.go.kr/english/main.do"
-        notes: "Korea Customs Service, released ~21st of each month"
+        units: usd_billions
+        notes: >
+          Korea Customs Service releases ~21st of each month. No stable
+          machine-readable API; web scrape stub in WebFetcher raises FetchError
+          with instructions. Alternatively use OECD trade data (DEU.EXTRADE.M).
     cadence: monthly
     units: usd_billions
     expected_range: [10, 60]
@@ -183,11 +176,13 @@ series:
     tier: 1
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # TWEOTOT Index or similar
       - provider: web
         url: "https://www.moea.gov.tw/Mns/dos_e/content/ContentLink.aspx?menu_id=6720"
-        notes: "Taiwan MOEA, monthly export orders"
+        units: usd_billions
+        notes: >
+          Taiwan MOEA publishes monthly Excel. Parser stub raises FetchError
+          with instructions. Implement WebFetcher._parse_taiwan_moea once
+          Excel column structure is confirmed.
     cadence: monthly
     units: usd_billions
     expected_range: [30, 80]
@@ -203,11 +198,12 @@ series:
     tier: 1
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # SEMINABB Index or similar
       - provider: web
         url: "https://www.semi.org/en/products-services/market-data/book-to-bill"
-        notes: "SEMI monthly book-to-bill report"
+        units: ratio
+        notes: >
+          SEMI publishes monthly press releases but no free machine-readable API.
+          Requires SEMI membership for structured data access. Stub returns UNAVAILABLE.
     cadence: monthly
     units: ratio
     expected_range: [0.5, 1.8]
@@ -223,10 +219,10 @@ series:
     tier: 1
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: SOX Index
-      - provider: fred
-        id: TODO_VERIFY  # Not on FRED; use Bloomberg/Yahoo
+      - provider: yahoo
+        ticker: "^SOX"
+        units: index_level
+        notes: "Philadelphia SOX Index via Yahoo Finance. Free, real-time."
     cadence: daily
     units: index_level
     expected_range: [500, 10000]
@@ -238,15 +234,11 @@ series:
     weight: 0.5
 
   - id: copper_gold_ratio
-    name: "Copper/Gold Price Ratio (HG1/GC1)"
+    name: "Copper/Gold Price Ratio"
     tier: 1
     type: computed
     inputs: [copper_price, gold_price]
-    sources:
-      - provider: fred
-        id: TODO_VERIFY  # COPPER or similar; gold via GOLDAMGBD228NLBM
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # HG1 Comdty / GC1 Comdty
+    sources: []
     cadence: daily
     units: ratio
     expected_range: [0.1, 0.6]
@@ -258,14 +250,17 @@ series:
     weight: 0.6
 
   - id: copper_price
-    name: "Copper Spot Price"
+    name: "Copper Spot Price (monthly average)"
     tier: 1
     type: fetched
     sources:
       - provider: fred
         id: PCOPPUSDM
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # HG1 Comdty
+        notes: "IMF commodity price; USD per pound; monthly"
+      - provider: yahoo
+        ticker: "HG=F"
+        units: usd_per_lb
+        notes: "Copper futures front contract; daily → monthly mean"
     cadence: monthly
     units: usd_per_lb
     expected_range: [1.5, 6.0]
@@ -283,8 +278,11 @@ series:
     sources:
       - provider: fred
         id: GOLDAMGBD228NLBM
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # GC1 Comdty
+        notes: "LBMA gold PM fix; USD per troy oz; daily"
+      - provider: yahoo
+        ticker: "GC=F"
+        units: usd_per_oz
+        notes: "Gold futures front contract; daily → monthly mean"
     cadence: daily
     units: usd_per_oz
     expected_range: [500, 5000]
@@ -302,11 +300,13 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # AMTMTO Index or similar
       - provider: web
         url: "https://www.amtonline.org/resources/usmto.html"
-        notes: "AMT monthly USMTO report"
+        units: usd_millions
+        notes: >
+          AMT publishes monthly USMTO as PDF/Excel. No stable machine-readable API.
+          Stub raises FetchError with instructions. Series marked UNAVAILABLE until
+          parser is implemented.
     cadence: monthly
     units: usd_millions
     expected_range: [200, 800]
@@ -322,8 +322,12 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # JNMTOTL Index or similar
+      - provider: web
+        url: "https://www.jmtba.or.jp/english/"
+        units: jpy_billions
+        notes: >
+          JMTBA publishes monthly orders as Excel press release.
+          Stub raises FetchError with instructions.
     cadence: monthly
     units: jpy_billions
     expected_range: [50, 200]
@@ -339,8 +343,12 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # VDMA index
+      - provider: web
+        url: "https://www.vdma.org/en/machine-tools"
+        units: index
+        notes: >
+          VDMA publishes via members-area press release. No free machine-readable API.
+          Stub raises FetchError with instructions.
     cadence: monthly
     units: index
     expected_range: [50, 200]
@@ -352,12 +360,16 @@ series:
     weight: 0.7
 
   - id: japan_core_machinery_orders
-    name: "Japan Core Machinery Orders"
+    name: "Japan Core Machinery Orders (Cabinet Office)"
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # JNMOCOR Index or similar
+      - provider: web
+        url: "https://www.esri.cao.go.jp/en/stat/juchu/juchu-e.html"
+        units: jpy_billions
+        notes: >
+          Japan Cabinet Office publishes monthly Excel.
+          Stub raises FetchError with implementation instructions.
     cadence: monthly
     units: jpy_billions
     expected_range: [600, 1200]
@@ -373,14 +385,15 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # FAST US Equity — parse earnings/monthly updates
       - provider: web
         url: "https://investor.fastenal.com/financial-information/monthly-sales"
-        notes: "Fastenal monthly sales report"
+        units: usd_millions
+        notes: >
+          Fastenal investor page; HTML table of monthly daily sales.
+          Parser in WebFetcher._parse_fastenal.
     cadence: monthly
     units: usd_millions
-    expected_range: [50, 200]
+    expected_range: [50, 250]
     transform: [yoy_pct, zscore_10y, momentum_3m]
     lead_prior_months: 1
     signal_quality: high
@@ -393,8 +406,12 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # BOSN SW Equity
+      - provider: web
+        url: "https://www.bossard.com/global-en/investor-relations/financial-calendar.html"
+        units: ratio
+        notes: >
+          Bossard quarterly reports; no stable machine-readable API.
+          Stub raises FetchError with instructions.
     cadence: quarterly
     units: ratio
     expected_range: [0.7, 1.4]
@@ -410,11 +427,12 @@ series:
     tier: 2
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # AIAABI Index or similar
       - provider: web
         url: "https://www.aia.org/resources/8056-architecture-billings-index"
-        notes: "AIA monthly ABI report"
+        units: index
+        notes: >
+          AIA monthly press release. No free machine-readable API.
+          Stub raises FetchError with instructions. Contact ABI@aia.org for access.
     cadence: monthly
     units: index
     expected_range: [30, 70]
@@ -425,6 +443,46 @@ series:
     subsectors: [building_products, hvac, electricals]
     weight: 0.7
 
+  - id: us_housing_starts
+    name: "US Housing Starts (Total)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: fred
+        id: HOUST
+        notes: "US Census Bureau / HUD; seasonally adjusted annual rate; thousands"
+    cadence: monthly
+    units: thousands_annualised
+    expected_range: [500, 2500]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: medium_high
+    failure_mode: "interest-rate sensitivity dominant near-term"
+    subsectors: [building_products, hvac, electricals]
+    weight: 0.7
+
+  - id: iata_rpks
+    name: "IATA Revenue Passenger Kilometres (global)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: web
+        url: "https://www.iata.org/en/publications/economics/air-passenger-monthly/"
+        units: billions_rpk
+        notes: >
+          IATA publishes monthly via PDF press release. No free machine-readable API.
+          Stub raises FetchError with instructions. IATA data subscription required
+          for structured access.
+    cadence: monthly
+    units: billions_rpk
+    expected_range: [200, 650]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: high
+    failure_mode: "geopolitical disruption; pandemic-level shocks"
+    subsectors: [aerospace_defence]
+    weight: 0.8
+
   # ── TIER 3: Auto cycle ────────────────────────────────────────────────────
 
   - id: light_vehicle_saar
@@ -434,8 +492,7 @@ series:
     sources:
       - provider: fred
         id: TOTALSA
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # SAARTOTL Index or similar
+        notes: "BEA/Wards; seasonally adjusted annual rate; millions of units"
     cadence: monthly
     units: millions_annualised
     expected_range: [8, 20]
@@ -451,11 +508,12 @@ series:
     tier: 3
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # Wards Automotive or similar
       - provider: web
         url: "https://wardsintelligence.informa.com/"
-        notes: "Wards Automotive monthly inventory data"
+        units: days
+        notes: >
+          Wards Automotive subscription required. No free machine-readable API.
+          Stub raises FetchError with instructions.
     cadence: monthly
     units: days
     expected_range: [20, 120]
@@ -475,11 +533,10 @@ series:
     sources:
       - provider: fred
         id: TEMPHELPS
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # NFP TEMP Index or similar
+        notes: "BLS; temporary help services employment; thousands of persons; SA"
     cadence: monthly
     units: thousands
-    expected_range: [1000, 3000]
+    expected_range: [1000, 3500]
     transform: [mom_pct, zscore_10y, momentum_3m]
     lead_prior_months: 2
     signal_quality: medium_high
@@ -494,8 +551,7 @@ series:
     sources:
       - provider: fred
         id: AWHMAN
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # USHOMSEM Index or similar
+        notes: "BLS; average weekly hours for all manufacturing employees; SA"
     cadence: monthly
     units: hours
     expected_range: [38, 45]
@@ -513,13 +569,21 @@ series:
     tier: 5
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # GRIFPBUS Index or GRIFOEXP Index
-      - provider: web
-        url: "https://www.ifo.de/en/survey/ifo-business-climate-index"
+      - provider: fred
+        id: GRIFPBUS
+        notes: >
+          FRED carries the Ifo Business Climate composite (GRIFPBUS).
+          The expectations sub-component may be GRIFPBEX — verify with FRED API.
+          Using climate composite as proxy until expectations sub-index confirmed.
+      - provider: oecd
+        dataflow: DF_BCI
+        country: DEU
+        measure: BCCI
+        units: index
+        notes: "OECD Business Confidence Indicator for Germany; monthly; free API"
     cadence: monthly
     units: index
-    expected_range: [75, 120]
+    expected_range: [75, 130]
     transform: [zscore_10y, momentum_3m]
     lead_prior_months: 4
     signal_quality: high
@@ -532,10 +596,9 @@ series:
     tier: 5
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # GRZEWI Index
-      - provider: web
-        url: "https://www.zew.de/en/publications/zew-indicator-of-economic-sentiment"
+      - provider: fred
+        id: GRZEWI
+        notes: "ZEW Center for European Economic Research; economic sentiment; diffusion index"
     cadence: monthly
     units: index
     expected_range: [-80, 80]
@@ -553,8 +616,7 @@ series:
     sources:
       - provider: fred
         id: GAFDISA066MSFRBNY
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # EMPFBFUT Index or similar
+        notes: "NY Fed Empire State; future general business conditions; diffusion index; SA"
     cadence: monthly
     units: diffusion_index
     expected_range: [-50, 60]
@@ -571,9 +633,11 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # Check FRED for Philly Fed sub-indices
-      - provider: bloomberg
-        ticker: TODO_VERIFY
+        id: TODO_VERIFY_FRED
+        notes: >
+          Philly Fed future capital expenditures sub-index.
+          Verify FRED series ID — likely starts with CAPX or similar.
+          Philadelphia Fed survey at https://www.philadelphiafed.org/surveys-and-data/
     cadence: monthly
     units: diffusion_index
     expected_range: [-30, 50]
@@ -590,9 +654,11 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # NFIB CAPEX or similar
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # NFIBCAP Index
+        id: TODO_VERIFY_FRED
+        notes: >
+          NFIB small business capex plans. Verify FRED series ID.
+          FRED may have it under NFIBCAPEX or similar. Check NFIB data at
+          https://www.nfib.com/surveys/small-business-economic-trends/
     cadence: monthly
     units: percent_planning
     expected_range: [20, 50]
@@ -610,10 +676,12 @@ series:
     tier: 6
     type: fetched
     sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # CASSSHIP Index or similar
       - provider: web
         url: "https://www.cassinfo.com/freight-audit-payment/cass-transportation-indexes/cass-freight-index"
+        units: index
+        notes: >
+          Cass publishes monthly PDF. No stable machine-readable API.
+          Stub raises FetchError with instructions.
     cadence: monthly
     units: index
     expected_range: [0.8, 1.4]
@@ -629,17 +697,20 @@ series:
     tier: 6
     type: fetched
     sources:
-      - provider: fred
-        id: TODO_VERIFY  # Not on FRED; Bloomberg is primary
-      - provider: bloomberg
-        ticker: BDIY Index
+      - provider: yahoo
+        ticker: "^BDI"
+        units: index
+        notes: >
+          Baltic Dry Index via Yahoo Finance. Availability may vary.
+          Fallback: NASDAQ Data Link (formerly Quandl) has BDI as a free series.
+          If ^BDI is unavailable, check DRYSHIPPING on Yahoo or use web scrape.
     cadence: daily
     units: index
-    expected_range: [400, 5000]
+    expected_range: [400, 6000]
     transform: [monthly_mean, yoy_pct, zscore_10y, momentum_3m]
     lead_prior_months: 1
     signal_quality: low_medium
-    failure_mode: "vessel supply dominates; noisy"
+    failure_mode: "vessel supply dominates; noisy; ^BDI availability on Yahoo variable"
     subsectors: [all]
     weight: 0.3
 
@@ -650,11 +721,10 @@ series:
     sources:
       - provider: fred
         id: INDPRO
-      - provider: bloomberg
-        ticker: IP Index
+        notes: "Federal Reserve; seasonally adjusted index 2017=100; monthly"
     cadence: monthly
     units: index_2017_100
-    expected_range: [80, 120]
+    expected_range: [80, 125]
     transform: [yoy_pct]
     lead_prior_months: 0
     signal_quality: reference
@@ -670,16 +740,18 @@ series:
     type: fetched
     sources:
       - provider: fred
-        id: TODO_VERIFY  # ICE BofA HY Industrial; check FRED for OAS series
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # H4IN OAS Index or similar
+        id: BAMLH0A0HYM2
+        notes: >
+          ICE BofA US High Yield Master II OAS (all HY, not industrial-specific).
+          Industrial sub-index (H4IN) is available via Bloomberg; broad HY OAS
+          is the best free proxy. Cross-check with equity vol (VIX) as needed.
     cadence: daily
     units: basis_points
-    expected_range: [150, 1200]
+    expected_range: [150, 1500]
     transform: [invert, monthly_mean, zscore_10y, momentum_3m]
     lead_prior_months: 8
     signal_quality: medium
-    failure_mode: "risk-sentiment contamination; not purely fundamentals"
+    failure_mode: "risk-sentiment contamination; broad HY not industrial-only"
     subsectors: [all]
     weight: 0.5
 
@@ -692,9 +764,8 @@ series:
     sources:
       - provider: web
         url: "https://www.policyuncertainty.com/trade_uncertainty.html"
-        notes: "Monthly CSV from policyuncertainty.com"
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # May not be on Bloomberg
+        units: index
+        notes: "Free monthly CSV from policyuncertainty.com; parser in WebFetcher._parse_tpu_csv"
     cadence: monthly
     units: index
     expected_range: [0, 500]
@@ -704,43 +775,3 @@ series:
     failure_mode: "lagged publication"
     subsectors: []
     weight: 0.0  # overlay only; not in main composite
-
-  # ── Aerospace & Defence sub-sector signals ────────────────────────────────
-
-  - id: iata_rpks
-    name: "IATA Revenue Passenger Kilometres (global)"
-    tier: 2
-    type: fetched
-    sources:
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # IATARPK Index or similar
-      - provider: web
-        url: "https://www.iata.org/en/publications/economics/air-passenger-monthly/"
-    cadence: monthly
-    units: billions_rpk
-    expected_range: [200, 600]
-    transform: [yoy_pct, zscore_10y, momentum_3m]
-    lead_prior_months: 2
-    signal_quality: high
-    failure_mode: "geopolitical disruption; pandemic-level shocks"
-    subsectors: [aerospace_defence]
-    weight: 0.8
-
-  - id: us_housing_starts
-    name: "US Housing Starts (Total)"
-    tier: 2
-    type: fetched
-    sources:
-      - provider: fred
-        id: HOUST
-      - provider: bloomberg
-        ticker: TODO_VERIFY  # USHSTART Index
-    cadence: monthly
-    units: thousands_annualised
-    expected_range: [500, 2500]
-    transform: [zscore_10y, momentum_3m]
-    lead_prior_months: 3
-    signal_quality: medium_high
-    failure_mode: "interest-rate sensitivity dominant near-term"
-    subsectors: [building_products, hvac, electricals]
-    weight: 0.7

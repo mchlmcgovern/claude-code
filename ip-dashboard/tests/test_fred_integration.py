@@ -13,11 +13,9 @@ from src.fetchers.base import FetchError
 from src.validation.validator import SeriesValidator, ValidationConfig
 from src.schema import SeriesStatus
 from src.transforms.transforms import zscore_10y, momentum_3m, apply_pipeline
+from tests.conftest import requires_fred
 
-pytestmark = pytest.mark.skipif(
-    not os.environ.get("FRED_API_KEY"),
-    reason="FRED_API_KEY not set — skipping live integration tests",
-)
+pytestmark = requires_fred
 
 
 @pytest.fixture(scope="module")
