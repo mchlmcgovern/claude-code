@@ -1,0 +1,746 @@
+# Series Registry — single source of truth for every IP leading indicator
+# Tickers marked TODO_VERIFY must be confirmed before live use.
+# Each entry drives fetching, validation, transforms, compositing, and reporting.
+
+series:
+
+  # ── TIER 1: Highest signal, genuine lead ─────────────────────────────────
+
+  - id: ism_new_orders
+    name: "ISM Manufacturing New Orders Index"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: NAPMNO
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # MFGNO Index
+    cadence: monthly
+    units: index
+    expected_range: [25, 75]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 4
+    signal_quality: high
+    failure_mode: "pull-forward/front-running distortion"
+    subsectors: [all]
+    weight: 0.8
+
+  - id: ism_inventories
+    name: "ISM Manufacturing Inventories Index"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: NAPMII
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # MFGINV Index
+    cadence: monthly
+    units: index
+    expected_range: [25, 75]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: high
+    failure_mode: "pull-forward/front-running distortion"
+    subsectors: [all]
+    weight: 0.5
+
+  - id: ism_neworders_minus_inventories
+    name: "ISM New Orders minus Inventories Spread"
+    tier: 1
+    type: computed
+    inputs: [ism_new_orders, ism_inventories]
+    sources: []
+    cadence: monthly
+    units: index_points
+    expected_range: [-30, 30]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 4
+    signal_quality: high
+    failure_mode: "pull-forward/front-running distortion"
+    subsectors: [all]
+    weight: 1.0
+
+  - id: ism_customers_inventories
+    name: "ISM Customers Inventories Index (inverted)"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # ISM does not publish to FRED; check NAPMCI or similar
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # MFGCIN Index
+    cadence: monthly
+    units: index
+    expected_range: [25, 75]
+    transform: [invert, zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: high
+    failure_mode: "pull-forward distortion"
+    subsectors: [all]
+    weight: 0.7
+
+  - id: ism_backlogs
+    name: "ISM Backlog of Orders Index"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # NAPMBOC or similar
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # MFGBAC Index
+    cadence: monthly
+    units: index
+    expected_range: [25, 75]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: high
+    failure_mode: "pull-forward distortion"
+    subsectors: [all]
+    weight: 0.7
+
+  - id: ism_export_orders
+    name: "ISM New Export Orders Index"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # NAPMEX or similar
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # MFGEX Index
+    cadence: monthly
+    units: index
+    expected_range: [25, 75]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: high
+    failure_mode: "global trade disruption"
+    subsectors: [all]
+    weight: 0.7
+
+  - id: chemical_activity_barometer
+    name: "Chemical Activity Barometer (ACC)"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # CABUSM Index or similar
+      - provider: web
+        url: "https://www.americanchemistry.com/chemistry-in-america/data-industry-statistics/chemical-activity-barometer"
+        notes: "Monthly press release; parse latest CAB value"
+    cadence: monthly
+    units: index
+    expected_range: [70, 160]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: high
+    failure_mode: "energy-price shocks skew chemicals specifically"
+    subsectors: [chemicals, all]
+    weight: 1.0
+
+  - id: china_credit_impulse
+    name: "China Credit Impulse (Total Social Financing, change as % of GDP)"
+    tier: 1
+    type: computed
+    inputs: [china_tsf_new, china_nominal_gdp]
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # CN TSF or CNGDPYOY Index
+      - provider: web
+        url: "http://www.pbc.gov.cn/en/3688229/3688335/index.html"
+        notes: "PBoC TSF monthly release"
+    cadence: monthly
+    units: percent_gdp
+    expected_range: [-10, 10]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 9
+    signal_quality: medium
+    failure_mode: "transmission weakened post-2015; property workout effect"
+    subsectors: [all]
+    weight: 0.7
+
+  - id: korea_20day_exports
+    name: "Korea 20-Day Customs Exports"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # KOEXT20D Index or similar
+      - provider: web
+        url: "https://www.customs.go.kr/english/main.do"
+        notes: "Korea Customs Service, released ~21st of each month"
+    cadence: monthly
+    units: usd_billions
+    expected_range: [10, 60]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: high
+    failure_mode: "working-day and holiday calendar distortions"
+    subsectors: [all]
+    weight: 0.8
+
+  - id: taiwan_export_orders
+    name: "Taiwan Export Orders"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # TWEOTOT Index or similar
+      - provider: web
+        url: "https://www.moea.gov.tw/Mns/dos_e/content/ContentLink.aspx?menu_id=6720"
+        notes: "Taiwan MOEA, monthly export orders"
+    cadence: monthly
+    units: usd_billions
+    expected_range: [30, 80]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: medium_high
+    failure_mode: "tech-skewed; not broad IP"
+    subsectors: [technology, all]
+    weight: 0.7
+
+  - id: semi_book_to_bill
+    name: "SEMI Book-to-Bill Ratio (North America)"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # SEMINABB Index or similar
+      - provider: web
+        url: "https://www.semi.org/en/products-services/market-data/book-to-bill"
+        notes: "SEMI monthly book-to-bill report"
+    cadence: monthly
+    units: ratio
+    expected_range: [0.5, 1.8]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: medium
+    failure_mode: "AI-capex decoupling from broad IP"
+    subsectors: [technology, autos]
+    weight: 0.6
+
+  - id: sox_index
+    name: "Philadelphia Semiconductor Index (SOX)"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: SOX Index
+      - provider: fred
+        id: TODO_VERIFY  # Not on FRED; use Bloomberg/Yahoo
+    cadence: daily
+    units: index_level
+    expected_range: [500, 10000]
+    transform: [monthly_mean, yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: medium
+    failure_mode: "AI-capex decoupling; sentiment/momentum contamination"
+    subsectors: [technology]
+    weight: 0.5
+
+  - id: copper_gold_ratio
+    name: "Copper/Gold Price Ratio (HG1/GC1)"
+    tier: 1
+    type: computed
+    inputs: [copper_price, gold_price]
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # COPPER or similar; gold via GOLDAMGBD228NLBM
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # HG1 Comdty / GC1 Comdty
+    cadence: daily
+    units: ratio
+    expected_range: [0.1, 0.6]
+    transform: [monthly_mean, zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: medium
+    failure_mode: "supply shocks; China-specific metals demand"
+    subsectors: [all]
+    weight: 0.6
+
+  - id: copper_price
+    name: "Copper Spot Price"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: PCOPPUSDM
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # HG1 Comdty
+    cadence: monthly
+    units: usd_per_lb
+    expected_range: [1.5, 6.0]
+    transform: []
+    lead_prior_months: 1
+    signal_quality: medium
+    failure_mode: "supply shocks"
+    subsectors: [all]
+    weight: 0.0  # input only; composite uses copper_gold_ratio
+
+  - id: gold_price
+    name: "Gold Price (London PM Fix)"
+    tier: 1
+    type: fetched
+    sources:
+      - provider: fred
+        id: GOLDAMGBD228NLBM
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # GC1 Comdty
+    cadence: daily
+    units: usd_per_oz
+    expected_range: [500, 5000]
+    transform: [monthly_mean]
+    lead_prior_months: 0
+    signal_quality: medium
+    failure_mode: "safe-haven demand distorts ratio"
+    subsectors: []
+    weight: 0.0  # input only
+
+  # ── TIER 2: Orders, capex & the machinery cycle ──────────────────────────
+
+  - id: machine_tool_orders_us
+    name: "US Machine Tool Orders (AMT/USMTO)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # AMTMTO Index or similar
+      - provider: web
+        url: "https://www.amtonline.org/resources/usmto.html"
+        notes: "AMT monthly USMTO report"
+    cadence: monthly
+    units: usd_millions
+    expected_range: [200, 800]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 6
+    signal_quality: high
+    failure_mode: "huge amplitude; lumpy; long lead variable"
+    subsectors: [capital_goods, machinery]
+    weight: 0.8
+
+  - id: machine_tool_orders_japan
+    name: "Japan Machine Tool Orders (JMTBA)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # JNMTOTL Index or similar
+    cadence: monthly
+    units: jpy_billions
+    expected_range: [50, 200]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 6
+    signal_quality: high
+    failure_mode: "huge amplitude; lumpy"
+    subsectors: [capital_goods, machinery]
+    weight: 0.7
+
+  - id: machine_tool_orders_germany
+    name: "Germany Machine Tool Orders (VDMA)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # VDMA index
+    cadence: monthly
+    units: index
+    expected_range: [50, 200]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 6
+    signal_quality: high
+    failure_mode: "huge amplitude; lumpy"
+    subsectors: [capital_goods, machinery]
+    weight: 0.7
+
+  - id: japan_core_machinery_orders
+    name: "Japan Core Machinery Orders"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # JNMOCOR Index or similar
+    cadence: monthly
+    units: jpy_billions
+    expected_range: [600, 1200]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 4
+    signal_quality: medium
+    failure_mode: "very volatile month-to-month"
+    subsectors: [capital_goods]
+    weight: 0.6
+
+  - id: fastenal_daily_sales
+    name: "Fastenal Monthly Daily Sales Rate"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # FAST US Equity — parse earnings/monthly updates
+      - provider: web
+        url: "https://investor.fastenal.com/financial-information/monthly-sales"
+        notes: "Fastenal monthly sales report"
+    cadence: monthly
+    units: usd_millions
+    expected_range: [50, 200]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: high
+    failure_mode: "company-specific share shifts"
+    subsectors: [distribution, short_cycle]
+    weight: 0.7
+
+  - id: bossard_book_to_bill
+    name: "Bossard Book-to-Bill (European industrial distributor)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # BOSN SW Equity
+    cadence: quarterly
+    units: ratio
+    expected_range: [0.7, 1.4]
+    transform: [zscore_5y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: high
+    failure_mode: "company-specific share shifts"
+    subsectors: [distribution]
+    weight: 0.6
+
+  - id: aia_architecture_billings
+    name: "AIA Architecture Billings Index"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # AIAABI Index or similar
+      - provider: web
+        url: "https://www.aia.org/resources/8056-architecture-billings-index"
+        notes: "AIA monthly ABI report"
+    cadence: monthly
+    units: index
+    expected_range: [30, 70]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 10
+    signal_quality: medium_high
+    failure_mode: "long variable lead; financing-sensitive"
+    subsectors: [building_products, hvac, electricals]
+    weight: 0.7
+
+  # ── TIER 3: Auto cycle ────────────────────────────────────────────────────
+
+  - id: light_vehicle_saar
+    name: "US Light Vehicle Sales SAAR"
+    tier: 3
+    type: fetched
+    sources:
+      - provider: fred
+        id: TOTALSA
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # SAARTOTL Index or similar
+    cadence: monthly
+    units: millions_annualised
+    expected_range: [8, 20]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: high
+    failure_mode: "incentive/financing distortions"
+    subsectors: [autos]
+    weight: 0.8
+
+  - id: us_auto_inventory_days_supply
+    name: "US Auto Dealer Days Supply (inventory)"
+    tier: 3
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # Wards Automotive or similar
+      - provider: web
+        url: "https://wardsintelligence.informa.com/"
+        notes: "Wards Automotive monthly inventory data"
+    cadence: monthly
+    units: days
+    expected_range: [20, 120]
+    transform: [invert, zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: medium_high
+    failure_mode: "incentive/financing distortions"
+    subsectors: [autos]
+    weight: 0.7
+
+  # ── TIER 4: Labour as a leading signal ────────────────────────────────────
+
+  - id: mfg_temp_staffing
+    name: "Manufacturing Temporary Help Employment"
+    tier: 4
+    type: fetched
+    sources:
+      - provider: fred
+        id: TEMPHELPS
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # NFP TEMP Index or similar
+    cadence: monthly
+    units: thousands
+    expected_range: [1000, 3000]
+    transform: [mom_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: medium_high
+    failure_mode: "structural gig/temp shifts"
+    subsectors: [all]
+    weight: 0.7
+
+  - id: mfg_avg_weekly_hours
+    name: "Manufacturing Average Weekly Hours"
+    tier: 4
+    type: fetched
+    sources:
+      - provider: fred
+        id: AWHMAN
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # USHOMSEM Index or similar
+    cadence: monthly
+    units: hours
+    expected_range: [38, 45]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: medium_high
+    failure_mode: "small signal amplitude"
+    subsectors: [all]
+    weight: 0.7
+
+  # ── TIER 5: Expectations surveys richer than PMI ──────────────────────────
+
+  - id: ifo_expectations
+    name: "German Ifo Business Climate — Expectations Component"
+    tier: 5
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # GRIFPBUS Index or GRIFOEXP Index
+      - provider: web
+        url: "https://www.ifo.de/en/survey/ifo-business-climate-index"
+    cadence: monthly
+    units: index
+    expected_range: [75, 120]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 4
+    signal_quality: high
+    failure_mode: "Europe-specific; may not lead US/Asia IP"
+    subsectors: [all]
+    weight: 0.8
+
+  - id: zew_expectations
+    name: "ZEW Economic Expectations (Germany)"
+    tier: 5
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # GRZEWI Index
+      - provider: web
+        url: "https://www.zew.de/en/publications/zew-indicator-of-economic-sentiment"
+    cadence: monthly
+    units: index
+    expected_range: [-80, 80]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 4
+    signal_quality: medium
+    failure_mode: "very noisy; sentiment-driven"
+    subsectors: [all]
+    weight: 0.5
+
+  - id: empire_future_activity
+    name: "NY Fed Empire State — Future General Business Conditions"
+    tier: 5
+    type: fetched
+    sources:
+      - provider: fred
+        id: GAFDISA066MSFRBNY
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # EMPFBFUT Index or similar
+    cadence: monthly
+    units: diffusion_index
+    expected_range: [-50, 60]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: medium_high
+    failure_mode: "small sample; regional skew"
+    subsectors: [all]
+    weight: 0.6
+
+  - id: philly_fed_future_capex
+    name: "Philadelphia Fed — Future Capital Expenditures"
+    tier: 5
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # Check FRED for Philly Fed sub-indices
+      - provider: bloomberg
+        ticker: TODO_VERIFY
+    cadence: monthly
+    units: diffusion_index
+    expected_range: [-30, 50]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: medium_high
+    failure_mode: "small sample; regional skew"
+    subsectors: [capital_goods]
+    weight: 0.6
+
+  - id: nfib_capex_plans
+    name: "NFIB Small Business — Capital Expenditure Plans"
+    tier: 5
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # NFIB CAPEX or similar
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # NFIBCAP Index
+    cadence: monthly
+    units: percent_planning
+    expected_range: [20, 50]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: medium
+    failure_mode: "US small-cap skew"
+    subsectors: [all]
+    weight: 0.5
+
+  # ── TIER 6: Real-time freight & physical activity ─────────────────────────
+
+  - id: cass_freight_shipments
+    name: "Cass Freight Index — Shipments"
+    tier: 6
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # CASSSHIP Index or similar
+      - provider: web
+        url: "https://www.cassinfo.com/freight-audit-payment/cass-transportation-indexes/cass-freight-index"
+    cadence: monthly
+    units: index
+    expected_range: [0.8, 1.4]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: medium_high
+    failure_mode: "modal shift; fuel surcharge noise"
+    subsectors: [distribution, all]
+    weight: 0.6
+
+  - id: baltic_dry_index
+    name: "Baltic Dry Index (BDI)"
+    tier: 6
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # Not on FRED; Bloomberg is primary
+      - provider: bloomberg
+        ticker: BDIY Index
+    cadence: daily
+    units: index
+    expected_range: [400, 5000]
+    transform: [monthly_mean, yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 1
+    signal_quality: low_medium
+    failure_mode: "vessel supply dominates; noisy"
+    subsectors: [all]
+    weight: 0.3
+
+  - id: us_industrial_production
+    name: "US Industrial Production Index (reference/target series)"
+    tier: 0
+    type: fetched
+    sources:
+      - provider: fred
+        id: INDPRO
+      - provider: bloomberg
+        ticker: IP Index
+    cadence: monthly
+    units: index_2017_100
+    expected_range: [80, 120]
+    transform: [yoy_pct]
+    lead_prior_months: 0
+    signal_quality: reference
+    failure_mode: "subject to revision"
+    subsectors: [all]
+    weight: 0.0  # reference series only; not in composite
+
+  # ── TIER 7: Market-derived cross-checks ──────────────────────────────────
+
+  - id: hy_industrial_spreads
+    name: "US HY Industrial Credit Spreads (OAS)"
+    tier: 7
+    type: fetched
+    sources:
+      - provider: fred
+        id: TODO_VERIFY  # ICE BofA HY Industrial; check FRED for OAS series
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # H4IN OAS Index or similar
+    cadence: daily
+    units: basis_points
+    expected_range: [150, 1200]
+    transform: [invert, monthly_mean, zscore_10y, momentum_3m]
+    lead_prior_months: 8
+    signal_quality: medium
+    failure_mode: "risk-sentiment contamination; not purely fundamentals"
+    subsectors: [all]
+    weight: 0.5
+
+  # ── Trade-policy overlay ───────────────────────────────────────────────────
+
+  - id: trade_policy_uncertainty
+    name: "Trade Policy Uncertainty Index (Caldara/Iacoviello)"
+    tier: 0
+    type: fetched
+    sources:
+      - provider: web
+        url: "https://www.policyuncertainty.com/trade_uncertainty.html"
+        notes: "Monthly CSV from policyuncertainty.com"
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # May not be on Bloomberg
+    cadence: monthly
+    units: index
+    expected_range: [0, 500]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 0
+    signal_quality: overlay
+    failure_mode: "lagged publication"
+    subsectors: []
+    weight: 0.0  # overlay only; not in main composite
+
+  # ── Aerospace & Defence sub-sector signals ────────────────────────────────
+
+  - id: iata_rpks
+    name: "IATA Revenue Passenger Kilometres (global)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # IATARPK Index or similar
+      - provider: web
+        url: "https://www.iata.org/en/publications/economics/air-passenger-monthly/"
+    cadence: monthly
+    units: billions_rpk
+    expected_range: [200, 600]
+    transform: [yoy_pct, zscore_10y, momentum_3m]
+    lead_prior_months: 2
+    signal_quality: high
+    failure_mode: "geopolitical disruption; pandemic-level shocks"
+    subsectors: [aerospace_defence]
+    weight: 0.8
+
+  - id: us_housing_starts
+    name: "US Housing Starts (Total)"
+    tier: 2
+    type: fetched
+    sources:
+      - provider: fred
+        id: HOUST
+      - provider: bloomberg
+        ticker: TODO_VERIFY  # USHSTART Index
+    cadence: monthly
+    units: thousands_annualised
+    expected_range: [500, 2500]
+    transform: [zscore_10y, momentum_3m]
+    lead_prior_months: 3
+    signal_quality: medium_high
+    failure_mode: "interest-rate sensitivity dominant near-term"
+    subsectors: [building_products, hvac, electricals]
+    weight: 0.7
